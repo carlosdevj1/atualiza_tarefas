@@ -125,14 +125,11 @@ def processar_cliente(
     logger.info("  Dados extraidos: inclusao='{}', entrega='{}', nfe='{}'".format(
         dados_autodespa["data_inclusao"], dados_autodespa["data_entrega"], dados_autodespa["emissao_nfe"]))
 
-    # Baixar REC.pdf
+    # Baixar REC.pdf (opcional — dados principais veem do CRLV)
+    dados_rec = {"data_emissao": "", "placa": ""}
     caminho_rec = baixar_rec_pdf(page_ad, placa)
-    if not caminho_rec:
-        resultado.erros.append("REC.pdf nao encontrado")
-        return
-
-    # Parse REC.pdf
-    dados_rec = parse_rec_data(caminho_rec)
+    if caminho_rec:
+        dados_rec = parse_rec_data(caminho_rec)
 
     # Baixar CRLV.pdf para extrair validade e data de emissao
     validade_crlv = ""
@@ -334,9 +331,7 @@ def main() -> None:
     pasta_relatorios = str(Path(__file__).parent.parent / "relatorios")
     caminho_excel = exportar_relatorio_diario(
         [{"proc_id": r.proc_id, "placa": r.placa, "cliente": r.cliente,
-          "cpf": r.cpf, "cliente_id": r.cliente_id, "tarefas_atualizadas": r.tarefas_atualizadas,
-          "validade_crlv": r.validade_crlv,
-          "data_recibo": r.data_recibo}
+          "cpf": r.cpf, "cliente_id": r.cliente_id, "tarefas_atualizadas": r.tarefas_atualizadas}
          for r in resultados if r.tarefas_atualizadas],
         pasta=pasta_relatorios
     )
