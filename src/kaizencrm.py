@@ -226,6 +226,8 @@ def processar_tarefas_cliente(
     dados_autodespa: dict,
     dados_rec: dict,
     dados_crlv_validade: str,
+    placa: str = "",
+    proc_id: str = "",
 ) -> dict:
     """
     Processa todas as tarefas do cliente:
@@ -239,26 +241,35 @@ def processar_tarefas_cliente(
     logger.info("  Tarefas encontradas: {}".format(
         [(t["nome"], t["status_texto"]) for t in tarefas]))
 
+    # Conta quantos "Primeiro Emplacamento" existem (para diferenciar multiplos veiculos)
+    total_primeiro_emplacamento = sum(1 for t in tarefas if t["nome"] == "Primeiro emplacamento")
+
     for tarefa in tarefas:
         nome = tarefa["nome"]
         status = tarefa["status"]
         task_id = tarefa["task_id"]
 
-        # --- Primeiro Emplacamento: sempre concluir (status 5) ---
+        # --- Primeiro Emplacamento: sempre abrir, verificar e preencher campos faltantes ---
         if nome == "Primeiro emplacamento":
-            if status == STATUS["CONCLUIDO"]:
-                logger.info("  Primeiro emplacamento ja concluido — pulando.")
-                continue
-
-            logger.info("  Atualizando Primeiro emplacamento (task {}): status={} -> 5".format(task_id, status))
-            ok = _atualizar_primeiro_emplacamento(page, nome, dados_autodespa, dados_rec, dados_crlv_validade)
-            if ok:
+            logger.info("  Verificando Primeiro emplacamento (task {})...".format(task_id))
+            ok, foi_alterado = _verificar_e_preencher_primeiro_emplacamento(
+                page, nome, dados_autodespa, dados_rec, dados_crlv_validade,
+                placa, proc_id, total_primeiro_emplacamento
+            )
+            if ok and foi_alterado:
                 resultado["tarefas_atualizadas"].append({
                     "task_id": task_id, "nome": nome,
                     "status_anterior": status, "status_novo": STATUS["CONCLUIDO"]
                 })
+                logger.info("  Primeiro emplacamento atualizado com sucesso.")
+            elif ok:
+                logger.info("  Primeiro emplacamento ja estava correto — nenhuma alteracao necessaria.")
             else:
-                resultado["erros"].append("Falha ao atualizar Primeiro emplacamento (task {})".format(task_id))
+                resultado["erros"].append("Falha ao verificar Primeiro emplacamento (task {})".format(task_id))
+
+            # Garante que o modal fechou antes de processar a proxima tarefa
+            fechar_modal_se_aberto(page)
+            page.wait_for_timeout(300)
 
         # --- Isencao IPVA e Liberacao Rodizio: status 1 ou 2 -> 3 (Entrada) ---
         elif nome in ("Isenção IPVA", "Liberação Rodízio"):
@@ -276,84 +287,155 @@ def processar_tarefas_cliente(
             else:
                 resultado["erros"].append("Falha ao atualizar '{}' (task {})".format(nome, task_id))
 
+            fechar_modal_se_aberto(page)
+            page.wait_for_timeout(300)
+
     return resultado
 
 
-def _atualizar_primeiro_emplacamento(
+def _verificar_e_preencher_primeiro_emplacamento(
     page: Page,
     nome_tarefa: str,
     dados_autodespa: dict,
     dados_rec: dict,
     validade_crlv: str,
-) -> bool:
-    """Preenche todos os campos da tarefa Primeiro Emplacamento e conclui."""
-
-    # Abrir modal da tarefa
+    placa: str = "",
+    proc_id: str = "",
+    total_primeiro_emplacamento: int = 1,
+) -> tuple:
+    """
+    Abre a tarefa, verifica campos vazios, preenche apenas os faltantes.
+    Define status 5 (Concluido) se necessario.
+    Retorna (ok: bool, foi_alterado: bool).
+    """
     if not _abrir_tarefa(page, nome_tarefa):
-        return False
+        return False, False
 
-    # Preencher campos
+    # Verifica se a placa do Motivo atual bate (evita atualizar tarefa de outro veiculo)
+    if placa:
+        try:
+            loc = page.locator("textarea")
+            if loc.count() > 0:
+                motivo_atual = loc.first.input_value().strip()
+                if motivo_atual:
+                    if placa.upper() not in motivo_atual.upper():
+                        # Fecha o modal — tarefa pertence a outro veiculo
+                        fechar_modal_se_aberto(page)
+                        return True, False
+                else:
+                    # Motivo vazio: se for o unico Primeiro Emplacamento, atualiza
+                    # Se houver mais de um, pula (aguarda o correto ser identificado)
+                    if total_primeiro_emplacamento > 1:
+                        fechar_modal_se_aberto(page)
+                        logger.info("  Motivo vazio + multiplos emplacamentos — pulando ate identificar.")
+                        return True, False
+        except Exception:
+            pass
+
     data_hoje = _data_hoje_iso()
     data_inclusao = _converter_data_iso(dados_autodespa.get("data_inclusao", ""))
     data_entrega = _converter_data_iso(dados_autodespa.get("data_entrega", ""))
     data_emissao_rec = _converter_data_iso(dados_rec.get("data_emissao", ""))
     emissao_nfe = dados_autodespa.get("emissao_nfe", "")
+    if emissao_nfe:
+        emissao_nfe = _converter_data_iso(emissao_nfe.split(" ")[0])
+
+    foi_alterado = False
 
     try:
-        # Data de inicio do processo
+        # Data de inicio (started_at)
         if data_inclusao:
-            page.locator('input[name="started_at"]').fill(data_inclusao)
-            page.wait_for_timeout(200)
+            try:
+                valor = page.locator('input[name="started_at"]').input_value()
+                if not valor:
+                    page.locator('input[name="started_at"]').fill(data_inclusao)
+                    foi_alterado = True
+            except Exception:
+                pass
 
-        # Data de finalizacao (hoje)
-        page.locator('input[name="closed_at"]').fill(data_hoje)
-        page.wait_for_timeout(200)
+        # Data de finalizacao (closed_at)
+        try:
+            valor = page.locator('input[name="closed_at"]').input_value()
+            if not valor:
+                page.locator('input[name="closed_at"]').fill(data_hoje)
+                foi_alterado = True
+        except Exception:
+            pass
 
-        # Status para Concluido
-        page.get_by_role("combobox").select_option(STATUS["CONCLUIDO"])
-        page.wait_for_timeout(300)
-
-        # Data emissao (REC.pdf)
+        # Data emissao
         if data_emissao_rec:
-            page.get_by_role("textbox", name="Data emissão").fill(data_emissao_rec)
-            page.wait_for_timeout(200)
+            try:
+                valor = page.get_by_role("textbox", name="Data emissão").input_value()
+                if not valor:
+                    page.get_by_role("textbox", name="Data emissão").fill(data_emissao_rec)
+                    foi_alterado = True
+            except Exception:
+                pass
 
-        # Data validade (CRLV)
+        # Data validade
         if validade_crlv:
-            page.get_by_role("textbox", name="Data validade").fill(validade_crlv)
-            page.wait_for_timeout(200)
+            try:
+                valor = page.get_by_role("textbox", name="Data validade").input_value()
+                if not valor:
+                    page.get_by_role("textbox", name="Data validade").fill(validade_crlv)
+                    foi_alterado = True
+            except Exception:
+                pass
 
         # Data Nota Fiscal
         if emissao_nfe:
-            # Remove hora se presente (ex: "27/05/2026 00:00" -> "2026-05-27")
-            nfe_limpa = emissao_nfe.split(" ")[0]
-            nfe_iso = _converter_data_iso(nfe_limpa)
             try:
-                page.get_by_role("textbox", name="Data Nota Fiscal").fill(nfe_iso)
-                page.wait_for_timeout(200)
+                valor = page.get_by_role("textbox", name="Data Nota Fiscal").input_value()
+                if not valor:
+                    page.get_by_role("textbox", name="Data Nota Fiscal").fill(emissao_nfe)
+                    foi_alterado = True
             except Exception:
                 pass
 
         # Data saida (entrega)
         if data_entrega:
-            page.get_by_role("textbox", name="Data saída").fill(data_entrega)
-            page.wait_for_timeout(200)
+            try:
+                valor = page.get_by_role("textbox", name="Data saída").input_value()
+                if not valor:
+                    page.get_by_role("textbox", name="Data saída").fill(data_entrega)
+                    foi_alterado = True
+            except Exception:
+                pass
 
         # Data entrada (inclusao)
         if data_inclusao:
-            page.get_by_role("textbox", name="Data entrada").fill(data_inclusao)
-            page.wait_for_timeout(200)
+            try:
+                valor = page.get_by_role("textbox", name="Data entrada").input_value()
+                if not valor:
+                    page.get_by_role("textbox", name="Data entrada").fill(data_inclusao)
+                    foi_alterado = True
+            except Exception:
+                pass
+
+        # Status: sempre garantir Concluido (5)
+        page.get_by_role("combobox").select_option(STATUS["CONCLUIDO"])
+        foi_alterado = True
+
+        # Motivo: Placa + ID Autodespa
+        try:
+            motivo = "Placa [{}], Autodespa [{}]".format(placa or "", proc_id or "")
+            loc = page.locator("textarea")
+            if loc.count() > 0:
+                loc.first.fill(motivo, force=True)
+                page.wait_for_timeout(200)
+                foi_alterado = True
+        except Exception:
+            pass
 
         # Salvar
         page.get_by_role("button", name="Salvar").click()
         page.wait_for_load_state("networkidle")
         page.wait_for_timeout(1_000)
-        logger.info("  Primeiro emplacamento salvo com sucesso.")
-        return True
+        return True, foi_alterado
 
     except Exception as e:
-        logger.error("  Erro ao preencher Primeiro emplacamento: {}".format(e))
-        return False
+        logger.error("  Erro ao verificar/preencher Primeiro emplacamento: {}".format(e))
+        return False, False
 
 
 def _atualizar_para_entrada(page: Page, nome_tarefa: str) -> bool:

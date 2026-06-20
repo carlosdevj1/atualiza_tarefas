@@ -57,6 +57,9 @@ class ResultadoProcesso:
     placa: str = ""
     cpf: str = ""
     cliente: str = ""
+    cliente_id: str = ""
+    validade_crlv: str = ""
+    data_recibo: str = ""
     tarefas_atualizadas: list = field(default_factory=list)
     erros: list = field(default_factory=list)
     pulado: bool = False
@@ -97,8 +100,30 @@ def processar_cliente(
         resultado.motivo_pulo = "Placa nao encontrada na tabela"
         return
 
-    # Extrair datas do Autodespa (inclusao, entrega, nfe)
-    dados_autodespa = extrair_datas_processo(page_ad, proc_id)
+    # Extrair datas do Autodespa
+    # data_inclusao: ja vem da tabela (coletar_processos)
+    # data_entrega: extraida do campo status "Entregue\nDD/MM/YYYY HH:MM"
+    # emissao_nfe: extraida do textbox na pagina do processo
+    status_raw = processo.get("status", "")
+    data_entrega = ""
+    if status_raw.startswith("Entregue"):
+        partes = status_raw.split("\n")
+        if len(partes) >= 2:
+            data_entrega = partes[1].split(" ")[0] if partes[1] else ""
+
+    dados_autodespa = {
+        "data_inclusao": processo.get("dataInclusao", "").split(" ")[0] if processo.get("dataInclusao") else "",
+        "data_entrega": data_entrega,
+        "emissao_nfe": "",
+    }
+
+    # Emissao NFe do processo aberto
+    extra = extrair_datas_processo(page_ad, proc_id)
+    if extra.get("emissao_nfe"):
+        dados_autodespa["emissao_nfe"] = extra["emissao_nfe"]
+
+    logger.info("  Dados extraidos: inclusao='{}', entrega='{}', nfe='{}'".format(
+        dados_autodespa["data_inclusao"], dados_autodespa["data_entrega"], dados_autodespa["emissao_nfe"]))
 
     # Baixar REC.pdf
     caminho_rec = baixar_rec_pdf(page_ad, placa)
@@ -116,6 +141,11 @@ def processar_cliente(
     if caminho_crlv:
         validade_crlv = parse_crlv_validade(caminho_crlv)
 
+    logger.info("  CRLV validade extraida: '{}'".format(validade_crlv or "vazia"))
+
+    resultado.validade_crlv = validade_crlv
+    resultado.data_recibo = dados_rec.get("data_emissao", "")
+
     # Limpar PDFs
     for caminho in [caminho_rec, caminho_crlv]:
         if caminho:
@@ -132,11 +162,21 @@ def processar_cliente(
         resultado.erros.append("Cliente CPF {} nao encontrado".format(cpf))
         return
 
+    # Extrai o ID do cliente da URL (ex: /cliente/16331 -> 16331)
+    cliente_id = ""
+    try:
+        cliente_id = cliente_url.rstrip("/").split("/")[-1]
+    except Exception:
+        pass
+    resultado.cliente_id = cliente_id
+
     resultado_tarefas = processar_tarefas_cliente(
         page=page_crm,
         dados_autodespa=dados_autodespa,
         dados_rec=dados_rec,
         dados_crlv_validade=validade_crlv,
+        placa=placa,
+        proc_id=proc_id,
     )
     resultado.tarefas_atualizadas = resultado_tarefas.get("tarefas_atualizadas", [])
     for e in resultado_tarefas.get("erros", []):
@@ -289,7 +329,9 @@ def main() -> None:
     pasta_relatorios = str(Path(__file__).parent.parent / "relatorios")
     caminho_excel = exportar_relatorio_diario(
         [{"proc_id": r.proc_id, "placa": r.placa, "cliente": r.cliente,
-          "cpf": r.cpf, "tarefas_atualizadas": r.tarefas_atualizadas}
+          "cpf": r.cpf, "cliente_id": r.cliente_id, "tarefas_atualizadas": r.tarefas_atualizadas,
+          "validade_crlv": r.validade_crlv,
+          "data_recibo": r.data_recibo}
          for r in resultados if r.tarefas_atualizadas],
         pasta=pasta_relatorios
     )

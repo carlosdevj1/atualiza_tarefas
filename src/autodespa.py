@@ -402,17 +402,9 @@ def _clicar_aba(page: Page, texto: str) -> None:
 # ---------------------------------------------------------------------------
 
 def extrair_datas_processo(page: Page, proc_id: str) -> dict:
-    """
-    Extrai datas do processo aberto no AutoDespa.
-    Retorna dict com: data_inclusao, data_entrega, emissao_nfe
-    """
-    dados = {
-        "data_inclusao": "",
-        "data_entrega": "",
-        "emissao_nfe": "",
-    }
+    """Extrai emissao_nfe do processo aberto no AutoDespa."""
+    dados = {"emissao_nfe": ""}
 
-    # Emissao NFe: campo textbox no processo aberto
     try:
         loc = page.get_by_role("textbox", name="Emissão Nfe")
         if loc.count() > 0:
@@ -420,36 +412,5 @@ def extrair_datas_processo(page: Page, proc_id: str) -> dict:
     except Exception:
         pass
 
-    # Data de inclusao e entrega: extrai da tabela #tblReservas
-    try:
-        dados_tabela = page.evaluate("""
-            (procId) => {
-                const rows = document.querySelectorAll('#tblReservas tbody tr');
-                for (const row of rows) {
-                    const cells = row.querySelectorAll('td');
-                    if (cells.length < 8) continue;
-                    const idCell = (cells[1] ? cells[1].innerText.trim() : '');
-                    if (idCell !== procId) continue;
-                    const dataInclusao = cells[4] ? cells[4].innerText.trim().split(' ')[0] : '';
-                    const statusCell = cells[7] ? cells[7].innerText.trim() : '';
-                    let dataEntrega = '';
-                    if (statusCell.startsWith('Entregue')) {
-                        const lines = statusCell.split(String.fromCharCode(10));
-                        if (lines.length >= 2) {
-                            dataEntrega = lines[1].split(' ')[0] || '';
-                        }
-                    }
-                    return {inclusao: dataInclusao, entrega: dataEntrega};
-                }
-                return {inclusao: '', entrega: ''};
-            }
-        """, proc_id)
-        if dados_tabela:
-            dados["data_inclusao"] = dados_tabela.get("inclusao", "")
-            dados["data_entrega"] = dados_tabela.get("entrega", "")
-    except Exception as e:
-        logger.debug("  Nao foi possivel extrair datas da tabela: {}".format(e))
-
-    logger.info("  Datas extraidas: inclusao='{}', entrega='{}', nfe='{}'".format(
-        dados["data_inclusao"], dados["data_entrega"], dados["emissao_nfe"]))
+    logger.info("  NFe extraida: '{}'".format(dados["emissao_nfe"]))
     return dados
