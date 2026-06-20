@@ -129,39 +129,18 @@ def exportar_relatorio_diario(resultados: list, pasta: str = None) -> str:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Tarefas Atualizadas"
-    ws.append(["Data", "Proc_ID", "Placa", "Cliente", "CPF", "Cliente_ID_CRM", "Tarefa", "Status_Ant", "Status_Novo", "Data_Recibo", "Validade_CRLV", "Data_Hora"])
+    ws.append(["Autodespa", "Placa", "Cliente", "CPF", "KaizenDesk"])
 
     for r in resultados:
-        data = datetime.now().strftime("%d/%m/%Y")
         for t in r.get("tarefas_atualizadas", []):
+            if t.get("nome") != "Primeiro emplacamento":
+                continue
             ws.append([
-                data,
                 r.get("proc_id", ""),
                 r.get("placa", ""),
                 r.get("cliente", ""),
                 r.get("cpf", ""),
                 r.get("cliente_id", ""),
-                t.get("nome", ""),
-                t.get("status_anterior", ""),
-                t.get("status_novo", ""),
-                r.get("data_recibo", ""),
-                r.get("validade_crlv", ""),
-                datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-            ])
-        if not r.get("tarefas_atualizadas"):
-            ws.append([
-                data,
-                r.get("proc_id", ""),
-                r.get("placa", ""),
-                r.get("cliente", ""),
-                r.get("cpf", ""),
-                r.get("cliente_id", ""),
-                "Nenhuma",
-                "-",
-                "-",
-                r.get("data_recibo", ""),
-                r.get("validade_crlv", ""),
-                datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
             ])
 
     wb.save(caminho)
