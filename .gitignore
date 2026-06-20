@@ -1,0 +1,20 @@
+# Ambiente
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Logs
+logs/
+
+# PDFs temporarios
+PDFs/
+
+# IDE
+.vscode/
+.idea/
+
+# Windows
+Thumbs.db
