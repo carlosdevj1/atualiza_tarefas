@@ -396,3 +396,35 @@ def parse_crlv_validade(caminho_pdf: str) -> str:
             return "{}-{}-{}".format(partes[2], partes[1], partes[0])
 
     return ""
+
+
+def parse_crlv_data_emissao(caminho_pdf: str) -> str:
+    """
+    Extrai a data de emissao do documento CRLV.
+    Ex: 'Documento emitido por DETRAN SP (...) em 12/06/2026 às 11:42:58.'
+    Retorna 'DD/MM/YYYY' ou ''.
+    """
+    try:
+        import pdfplumber
+    except ImportError:
+        return ""
+
+    caminho = Path(caminho_pdf)
+    if not caminho.exists():
+        return ""
+
+    texto = ""
+    try:
+        with pdfplumber.open(str(caminho)) as pdf:
+            for page in pdf.pages:
+                t = page.extract_text()
+                if t:
+                    texto += t + "\n"
+    except Exception:
+        return ""
+
+    m = re.search(r"emitido\s+por\s+DETRAN[^\n]*?\bem\s+(\d{2}/\d{2}/\d{4})", texto, re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+
+    return ""

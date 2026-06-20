@@ -46,7 +46,7 @@ from src.kaizencrm import (
     processar_tarefas_cliente,
     fechar_modal_se_aberto,
 )
-from src.pdf_parser import parse_rec_data, parse_crlv_validade
+from src.pdf_parser import parse_rec_data, parse_crlv_validade, parse_crlv_data_emissao
 
 logger = logging.getLogger("atualiza_tarefas")
 
@@ -134,12 +134,17 @@ def processar_cliente(
     # Parse REC.pdf
     dados_rec = parse_rec_data(caminho_rec)
 
-    # Baixar CRLV.pdf para extrair validade
+    # Baixar CRLV.pdf para extrair validade e data de emissao
     validade_crlv = ""
     # Tenta baixar o CRLV (arquivo com nome da placa sem sufixo)
     caminho_crlv = baixar_pdf_por_nome(page_ad, placa, "{}.pdf".format(placa))
     if caminho_crlv:
         validade_crlv = parse_crlv_validade(caminho_crlv)
+        # Substitui data_emissao do REC pela data do CRLV
+        data_crlv = parse_crlv_data_emissao(caminho_crlv)
+        if data_crlv:
+            dados_rec["data_emissao"] = data_crlv
+            logger.info("  Data emissao do CRLV: '{}'".format(data_crlv))
 
     logger.info("  CRLV validade extraida: '{}'".format(validade_crlv or "vazia"))
 
