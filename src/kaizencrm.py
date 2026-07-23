@@ -413,7 +413,9 @@ def _verificar_e_preencher_primeiro_emplacamento(
                 pass
 
         # Status: sempre garantir Concluido (5)
-        page.get_by_role("combobox").select_option(STATUS["CONCLUIDO"])
+        select_status = page.locator(".modal.show select:visible").first
+        select_status.wait_for(state="visible", timeout=10_000)
+        select_status.select_option(STATUS["ENTRADA"])
         foi_alterado = True
 
         # Motivo: Placa + ID Autodespa
@@ -445,7 +447,9 @@ def _atualizar_para_entrada(page: Page, nome_tarefa: str) -> bool:
         return False
 
     try:
-        page.get_by_role("combobox").select_option(STATUS["ENTRADA"])
+        select_status = page.locator(".modal.show select:visible").first
+        select_status.wait_for(state="visible", timeout=10_000)
+        select_status.select_option(STATUS["ENTRADA"])
         page.wait_for_timeout(300)
         page.get_by_role("button", name="Salvar").click()
         page.wait_for_load_state("networkidle")
