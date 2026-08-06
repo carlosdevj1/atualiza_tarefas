@@ -6,6 +6,7 @@ import os
 import json
 import logging
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -17,23 +18,31 @@ import config
 # ---------------------------------------------------------------------------
 
 def configurar_log() -> logging.Logger:
-    """Configura e retorna o logger principal da automação."""
+    """Configura e retorna o logger principal da automação.
+
+    Log unificado diário em LOG_CENTRAL_PASTA (automacao_YYYYMMDD.log),
+    compartilhado pelas 3 automações. LOG_PASTA continua servindo os checkpoints.
+    """
     Path(config.LOG_PASTA).mkdir(parents=True, exist_ok=True)
-    nome_arquivo = datetime.now().strftime("%Y%m%d_%H%M%S") + "_atualiza_tarefas.log"
-    caminho_log = os.path.join(config.LOG_PASTA, nome_arquivo)
+    Path(config.LOG_CENTRAL_PASTA).mkdir(parents=True, exist_ok=True)
+    nome_arquivo = datetime.now().strftime("automacao_%Y%m%d.log")
+    caminho_log = os.path.join(config.LOG_CENTRAL_PASTA, nome_arquivo)
 
     logger = logging.getLogger("atualiza_tarefas")
     logger.setLevel(logging.DEBUG)
 
-    # Handler arquivo
+    # Handler arquivo central (diário, unificado para as 3 automações)
     fh = logging.FileHandler(caminho_log, encoding="utf-8")
     fh.setLevel(logging.DEBUG)
 
     # Handler console
-    ch = logging.StreamHandler()
+    ch = logging.StreamHandler(sys.stdout)
     ch.setLevel(logging.INFO)
 
-    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+    fmt = logging.Formatter(
+        "%(asctime)s [%(levelname)s] [%(name)s] %(message)s",
+        datefmt="%d/%m/%Y %H:%M:%S",
+    )
     fh.setFormatter(fmt)
     ch.setFormatter(fmt)
 
