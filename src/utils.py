@@ -7,8 +7,14 @@ import json
 import logging
 import re
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 import config
 
@@ -66,11 +72,53 @@ def carregar_checkpoint() -> dict:
     return {}
 
 
+def _salvar_checkpoint_atomico(checkpoint: dict) -> None:
+    """Persiste o checkpoint de forma atomica (temp + os.replace).
+
+    Usa lock de arquivo (msvcrt) para serializar a escrita entre instancias
+    concorrentes da mesma automacao, evitando perda de registros.
+    """
+    Path(config.LOG_PASTA).mkdir(parents=True, exist_ok=True)
+
+    lock_path = CHECKPOINT_FILE + ".lock"
+    lock_fh = open(lock_path, "a+")
+    try:
+        if msvcrt is not None:
+            msvcrt.locking(lock_fh.fileno(), msvcrt.LK_LOCK, 1)
+        # Re-carrega do disco para nao sobrescrever registros de outras instancias
+        dados = {}
+        if os.path.exists(CHECKPOINT_FILE):
+            try:
+                with open(CHECKPOINT_FILE, "r", encoding="utf-8") as f:
+                    dados = json.load(f)
+            except Exception:
+                dados = {}
+        dados.update(checkpoint)
+
+        fd, tmp = tempfile.mkstemp(dir=str(Path(config.LOG_PASTA)), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(dados, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, CHECKPOINT_FILE)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except Exception:
+                pass
+            raise
+    finally:
+        try:
+            if msvcrt is not None:
+                lock_fh.seek(0)
+                msvcrt.locking(lock_fh.fileno(), msvcrt.LK_UNLCK, 1)
+        except Exception:
+            pass
+        lock_fh.close()
+
+
 def salvar_checkpoint(checkpoint: dict) -> None:
     """Persiste o checkpoint em disco."""
-    Path(config.LOG_PASTA).mkdir(parents=True, exist_ok=True)
-    with open(CHECKPOINT_FILE, "w", encoding="utf-8") as f:
-        json.dump(checkpoint, f, ensure_ascii=False, indent=2)
+    _salvar_checkpoint_atomico(checkpoint)
 
 
 def marcar_concluido(checkpoint: dict, proc_id: str, info: dict) -> None:

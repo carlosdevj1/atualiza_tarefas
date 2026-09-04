@@ -28,6 +28,7 @@ STATUS = {
     "INDEFERIDO": "6",
     "PENDENTE": "7",
     "ACAO_USUARIO": "8",
+    "PLACA": "9",
 }
 
 
@@ -210,6 +211,7 @@ def extrair_tarefas_do_acordeon(page: Page) -> List[dict]:
                 else if (statusText.includes('INDEFERIDO')) status = '6';
                 else if (statusText.includes('PENDENTE')) status = '7';
                 else if (statusText.includes('ACAO') || statusText.includes('USUARIO')) status = '8';
+                else if (statusText.includes('PLACA')) status = '9';
                 else status = '1'; // default: em aberto
                 if (nome && taskId) {
                     tarefas.push({task_id: taskId, nome: nome, status: status, status_texto: statusText});
@@ -259,9 +261,9 @@ def processar_tarefas_cliente(
             if ok and foi_alterado:
                 resultado["tarefas_atualizadas"].append({
                     "task_id": task_id, "nome": nome,
-                    "status_anterior": status, "status_novo": STATUS["CONCLUIDO"]
+                    "status_anterior": status, "status_novo": STATUS["PLACA"]
                 })
-                logger.info("  Primeiro emplacamento atualizado com sucesso.")
+                logger.info("  Primeiro emplacamento atualizado com sucesso (status -> Placa 9).")
             elif ok:
                 logger.info("  Primeiro emplacamento ja estava correto — nenhuma alteracao necessaria.")
             else:
@@ -412,10 +414,10 @@ def _verificar_e_preencher_primeiro_emplacamento(
             except Exception:
                 pass
 
-        # Status: sempre garantir Concluido (5)
+        # Status: sempre garantir Placa (9) ao entregar os documentos
         select_status = page.locator(".modal.show select:visible").first
         select_status.wait_for(state="visible", timeout=10_000)
-        select_status.select_option(STATUS["ENTRADA"])
+        select_status.select_option(STATUS["PLACA"])
         foi_alterado = True
 
         # Motivo: Placa + ID Autodespa
@@ -464,19 +466,22 @@ def _atualizar_para_entrada(page: Page, nome_tarefa: str) -> bool:
 def _abrir_tarefa(page: Page, nome_tarefa: str) -> bool:
     """Clica no link da tarefa e aguarda o modal abrir."""
     try:
-        link = page.get_by_role("link", name=nome_tarefa)
+        # Localiza o link via CSS (mesmo seletor usado por extrair_tarefas_do_acordeon),
+        # em vez de get_by_role("link", ...) que depende da arvore de acessibilidade.
+        link = page.locator(".timeline-block a.open-modal").filter(has_text=nome_tarefa)
+        if link.count() == 0:
+            # Fallback: role link por nome
+            link = page.get_by_role("link", name=nome_tarefa)
         if link.count() == 0:
             logger.warning("  Link da tarefa '{}' nao encontrado.".format(nome_tarefa))
             return False
 
-        link.first.click()
+        link.first.click(timeout=10_000)
         page.wait_for_timeout(1_000)
 
-        # Confirma que o modal abriu
-        heading = page.get_by_role("heading", name="{} -".format(nome_tarefa))
-        try:
-            heading.first.wait_for(state="visible", timeout=5_000)
-        except Exception:
+        # Confirma que o modal abriu — heading tolerante a traco/travesao e maiusculas
+        modal_abriu = _modal_de_tarefa_aberto(page, nome_tarefa)
+        if not modal_abriu:
             logger.warning("  Modal da tarefa '{}' nao abriu.".format(nome_tarefa))
             return False
 
@@ -484,6 +489,35 @@ def _abrir_tarefa(page: Page, nome_tarefa: str) -> bool:
     except Exception as e:
         logger.warning("  Erro ao abrir tarefa '{}': {}".format(nome_tarefa, e))
         return False
+
+
+def _modal_de_tarefa_aberto(page: Page, nome_tarefa: str) -> bool:
+    """Verifica se o modal da tarefa abriu, tolerando variacoes no heading."""
+    nome = re.escape(nome_tarefa)
+    # Heading pode ser "Primeiro emplacamento -", "Primeiro emplacamento —",
+    # "Primeiro emplacamento" ou conter o nome em maiusculas.
+    for pattern in [
+        re.compile(r"{}[\s]*[-–—:]?".format(nome), re.IGNORECASE),
+        re.compile(r"{}".format(nome), re.IGNORECASE),
+    ]:
+        heading = page.get_by_role("heading", name=pattern)
+        if heading.count() > 0:
+            try:
+                heading.first.wait_for(state="visible", timeout=10_000)
+                return True
+            except Exception:
+                pass
+
+    # Fallback CSS: modal aberto contendo o nome da tarefa
+    try:
+        modal = page.locator('.modal.show [role="heading"], .modal.show h5, .modal.show h4, .modal.show h3')
+        for idx in range(modal.count()):
+            if nome_tarefa.lower() in (modal.nth(idx).inner_text() or "").lower():
+                return True
+    except Exception:
+        pass
+
+    return False
 
 
 # ---------------------------------------------------------------------------
